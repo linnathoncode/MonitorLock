@@ -258,6 +258,8 @@ class ControlPanelForm : Form
     readonly LockForm owner;
     Label status; CheckBox startup; MonitorMap map;
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    bool syncingStartup;
 
     public ControlPanelForm(LockForm o)
     {
@@ -271,7 +273,7 @@ class ControlPanelForm : Form
         map = new MonitorMap(owner) { Location = new Point(12, 38), Size = new Size(276, 140) };
         map.Toggled += dev => { owner.Toggle(dev); RefreshView(); };
         startup = new CheckBox { Text = "Start with Windows", Location = new Point(12, 192), AutoSize = true };
-        startup.CheckedChanged += (s, e) => SetStartup(startup.Checked);
+        startup.CheckedChanged += (s, e) => { if (!syncingStartup) SetStartup(startup.Checked); };
         Controls.AddRange(new Control[] { status, map, startup });
 
         Deactivate += (s, e) => Hide();
@@ -284,12 +286,22 @@ class ControlPanelForm : Form
         status.Text = n == 0 ? "○ Nothing locked – click a padlock" : string.Format("● {0} screen{1} locked ({2} windows)", n, n == 1 ? "" : "s", owner.TotalWindows);
         status.ForeColor = n > 0 ? Art.Green : Color.FromArgb(170, 170, 170);
         map.Invalidate();
+        // Reflect the registry without writing it back: a Task Manager "disabled" entry must stay as the user left it.
+        syncingStartup = true;
         startup.Checked = IsStartup();
+        syncingStartup = false;
     }
 
     static bool IsStartup()
     {
-        using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("MonitorLock") != null;
+        using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey))
+            if (k == null || k.GetValue("MonitorLock") == null) return false;
+        // Task Manager disables a startup app by flipping this flag (odd first byte = disabled), leaving the Run value in place.
+        using (var a = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ApprovedKey))
+        {
+            var flag = a == null ? null : a.GetValue("MonitorLock") as byte[];
+            return flag != null && flag.Length > 0 && (flag[0] & 1) == 0;
+        }
     }
     static void SetStartup(bool on)
     {
@@ -300,7 +312,7 @@ class ControlPanelForm : Form
             else if (k.GetValue("MonitorLock") != null) k.DeleteValue("MonitorLock");
         }
         // Newer Windows builds skip Run entries that have no "enabled" flag in StartupApproved.
-        using (var a = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"))
+        using (var a = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(ApprovedKey))
         {
             if (a == null) return;
             if (on) a.SetValue("MonitorLock", new byte[] { 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, Microsoft.Win32.RegistryValueKind.Binary);

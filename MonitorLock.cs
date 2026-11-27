@@ -288,8 +288,8 @@ class ControlPanelForm : Form
         map.Invalidate();
         // Reflect the registry without writing it back: a Task Manager "disabled" entry must stay as the user left it.
         syncingStartup = true;
-        startup.Checked = IsStartup();
-        syncingStartup = false;
+        try { startup.Checked = IsStartup(); }
+        finally { syncingStartup = false; }
     }
 
     static bool IsStartup()
